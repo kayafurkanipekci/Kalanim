@@ -14,12 +14,16 @@ data class Status(
 ) {
     val hasPackage get() = minutes != null || sms != null || mb != null || expiry != null
 
-    fun merge(o: Status) = Status(
-        balanceTl ?: o.balanceTl,
-        minutes ?: o.minutes,
-        sms ?: o.sms,
-        mb ?: o.mb,
-        expiry ?: o.expiry,
+    /**
+     * Yeni gelen (other) değerler varsa önceliklidir ve eskinin üzerine yazar.
+     * Yeni gelen değer null ise mevcut değer korunur.
+     */
+    fun merge(other: Status) = Status(
+        other.balanceTl ?: this.balanceTl,
+        other.minutes ?: this.minutes,
+        other.sms ?: this.sms,
+        other.mb ?: this.mb,
+        other.expiry ?: this.expiry,
     )
 }
 
