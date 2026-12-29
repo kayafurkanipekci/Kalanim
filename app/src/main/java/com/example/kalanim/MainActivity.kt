@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Telephony
 import android.speech.tts.TextToSpeech
 import android.telephony.SmsManager
@@ -30,6 +31,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         const val SHORT_CODE = "5555"
         const val TIMEOUT_MS = 35_000L
         const val PARTIAL_TIMEOUT_MS = 12_000L
+        const val SETTLE_TIMEOUT_MS = 4_000L
+        const val MAX_QUERY_MS = 40_000L
         const val REQ_PERMS = 1
     }
 
@@ -50,9 +53,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private val handler = Handler(Looper.getMainLooper())
     private var receiver: BroadcastReceiver? = null
-    private var collected = Status()
-    private var gotBalance = false
-    private var gotPackage = false
+    private var collector = QueryCollector()
+    private var queryDeadlineMs = 0L
     private var lastText = ""
     private val timeout = Runnable { finishQuery() }
 
@@ -172,9 +174,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             requestPermissions(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS), REQ_PERMS)
             return
         }
-        collected = Status()
-        gotBalance = false
-        gotPackage = false
+        collector = QueryCollector()
+        queryDeadlineMs = SystemClock.elapsedRealtime() + MAX_QUERY_MS
         statusView.text = "Sorgulanıyor, lütfen bekleyin…"
         queryBtn.isEnabled = false
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -216,22 +217,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun onSms(sender: String, body: String) {
-        val st = Parser.parse(body, sender)
-        if (st.balanceTl != null) gotBalance = true
-        if (st.hasPackage) gotPackage = true
-        if (st.balanceTl == null && !st.hasPackage) return
+        if (!collector.add(sender, body)) return
 
-        collected = collected.merge(st)
-
-        if (gotBalance && gotPackage) {
-            finishQuery()
-            return
+        statusView.text = if (collector.gotBalance && collector.gotMainPackage) {
+            "Bilgiler tamamlanıyor…"
+        } else {
+            "Bilgiler alınıyor…"
         }
 
-        // Wait only 12 seconds for the second SMS
-        statusView.text = "Bilgiler alınıyor…"
+        val remaining = (queryDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        val waitMs = minOf(collector.nextWaitMs(SETTLE_TIMEOUT_MS, PARTIAL_TIMEOUT_MS), remaining)
         handler.removeCallbacks(timeout)
-        handler.postDelayed(timeout, PARTIAL_TIMEOUT_MS)
+        handler.postDelayed(timeout, waitMs)
     }
 
     private fun cleanup() {
@@ -245,12 +242,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun finishQuery() {
         cleanup()
         statusView.text = ""
+        val result = collector.buildStatus()
         val text: String
-        if (!gotBalance && !gotPackage) {
+        if (!result.hasAnyData) {
             text = "Cevap gelmedi. Biraz sonra tekrar dene."
         } else {
-            text = Parser.summary(collected)
-            KalanStorage.saveStatus(this, collected, text)
+            text = Parser.summary(result)
+            KalanStorage.saveStatus(this, result, text)
         }
 
         KalanStorage.setQuerying(this, false)

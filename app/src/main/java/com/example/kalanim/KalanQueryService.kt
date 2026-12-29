@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Telephony
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -31,6 +32,8 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
         const val SHORT_CODE = "5555"
         const val TIMEOUT_MS = 35_000L
         const val PARTIAL_TIMEOUT_MS = 12_000L
+        const val SETTLE_TIMEOUT_MS = 4_000L
+        const val MAX_QUERY_MS = 40_000L
         const val CHANNEL_ID = "kalan_query_channel"
         const val NOTIF_ID = 1001
 
@@ -52,9 +55,8 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
 
-    private var collected = Status()
-    private var gotBalance = false
-    private var gotPackage = false
+    private var collector = QueryCollector()
+    private var queryDeadlineMs = 0L
     private var isFinished = false
     private var textToSpeak: String? = null
 
@@ -89,9 +91,8 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
         KalanStorage.setQuerying(this, true)
         WidgetUpdater.updateAllWidgets(this)
 
-        collected = Status()
-        gotBalance = false
-        gotPackage = false
+        collector = QueryCollector()
+        queryDeadlineMs = SystemClock.elapsedRealtime() + MAX_QUERY_MS
         isFinished = false
 
         registerSmsReceiver()
@@ -136,22 +137,13 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun onSms(sender: String, body: String) {
-        val st = Parser.parse(body, sender)
-        if (st.balanceTl != null) gotBalance = true
-        if (st.hasPackage) gotPackage = true
-        if (st.balanceTl == null && !st.hasPackage) return
+        if (isFinished) return
+        if (!collector.add(sender, body)) return
 
-        collected = collected.merge(st)
-
-        // Both arrived: finish immediately
-        if (gotBalance && gotPackage) {
-            finishQuery()
-            return
-        }
-
-        // Wait only 12 seconds for the second SMS
+        val remaining = (queryDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        val waitMs = minOf(collector.nextWaitMs(SETTLE_TIMEOUT_MS, PARTIAL_TIMEOUT_MS), remaining)
         handler.removeCallbacks(timeoutRunnable)
-        handler.postDelayed(timeoutRunnable, PARTIAL_TIMEOUT_MS)
+        handler.postDelayed(timeoutRunnable, waitMs)
     }
 
     private fun finishQuery() {
@@ -159,12 +151,13 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
         isFinished = true
         cleanupReceiver()
 
+        val result = collector.buildStatus()
         val text: String
-        if (!gotBalance && !gotPackage) {
+        if (!result.hasAnyData) {
             text = "Cevap gelmedi. Biraz sonra tekrar dene."
         } else {
-            text = Parser.summary(collected)
-            KalanStorage.saveStatus(this, collected, text)
+            text = Parser.summary(result)
+            KalanStorage.saveStatus(this, result, text)
         }
 
         KalanStorage.setQuerying(this, false)
