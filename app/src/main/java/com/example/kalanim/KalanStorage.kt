@@ -1,6 +1,7 @@
 package com.example.kalanim
 
 import android.content.Context
+import android.content.SharedPreferences
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -22,7 +23,7 @@ object KalanStorage {
         // Keep existing info if new info doesn't overwrite it
         val merged = existing.merge(status)
 
-        val finalSummary = if (summary.isNotEmpty()) summary else Parser.summary(merged)
+        val finalSummary = Parser.summary(merged)
 
         sp.edit().apply {
             merged.balanceTl?.let { putFloat(KEY_BALANCE, it.toFloat()) }
@@ -66,4 +67,14 @@ object KalanStorage {
 
     fun getSummary(context: Context): String =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_SUMMARY, "") ?: ""
+
+    fun registerChangeListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterChangeListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .unregisterOnSharedPreferenceChangeListener(listener)
+    }
 }

@@ -77,7 +77,7 @@ class QueryCollector {
         return true
     }
 
-    fun nextWaitMs(settleMs: Long = 4_000L, partialMs: Long = 12_000L): Long =
+    fun nextWaitMs(settleMs: Long = 5_000L, partialMs: Long = 20_000L): Long =
         if (gotBalance && gotMainPackage) settleMs else partialMs
 
     fun buildStatus(): Status = Parser.aggregate(messages)

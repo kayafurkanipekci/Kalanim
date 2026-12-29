@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -29,10 +30,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private companion object {
         const val SHORT_CODE = "5555"
-        const val TIMEOUT_MS = 35_000L
-        const val PARTIAL_TIMEOUT_MS = 12_000L
-        const val SETTLE_TIMEOUT_MS = 4_000L
-        const val MAX_QUERY_MS = 40_000L
+        const val TIMEOUT_MS = 60_000L
+        const val PARTIAL_TIMEOUT_MS = 20_000L
+        const val SETTLE_TIMEOUT_MS = 5_000L
+        const val MAX_QUERY_MS = 120_000L
         const val REQ_PERMS = 1
     }
 
@@ -57,6 +58,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var queryDeadlineMs = 0L
     private var lastText = ""
     private val timeout = Runnable { finishQuery() }
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        runOnUiThread {
+            renderStatus(KalanStorage.getStatus(this), KalanStorage.getSummary(this))
+        }
+    }
 
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale("tr", "TR"))
     private val fullDateFmt = DateTimeFormatter.ofPattern("d MMMM EEEE 'saat' HH:mm", Locale("tr", "TR"))
@@ -92,9 +98,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onResume() {
         super.onResume()
+        KalanStorage.registerChangeListener(this, prefListener)
         val status = KalanStorage.getStatus(this)
         val summary = KalanStorage.getSummary(this)
         renderStatus(status, summary)
+    }
+
+    override fun onPause() {
+        KalanStorage.unregisterChangeListener(this, prefListener)
+        super.onPause()
     }
 
     private fun renderStatus(status: Status, summary: String = "") {
@@ -175,7 +187,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         collector = QueryCollector()
-        queryDeadlineMs = SystemClock.elapsedRealtime() + MAX_QUERY_MS
         statusView.text = "Sorgulanıyor, lütfen bekleyin…"
         queryBtn.isEnabled = false
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -196,6 +207,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             WidgetUpdater.updateAllWidgets(this)
             return
         }
+        queryDeadlineMs = SystemClock.elapsedRealtime() + MAX_QUERY_MS
         handler.postDelayed(timeout, TIMEOUT_MS)
     }
 
@@ -217,12 +229,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun onSms(sender: String, body: String) {
+        if (receiver == null) return
         if (!collector.add(sender, body)) return
 
         statusView.text = if (collector.gotBalance && collector.gotMainPackage) {
             "Bilgiler tamamlanıyor…"
         } else {
-            "Bilgiler alınıyor…"
+            "İlk mesaj geldi, diğerleri bekleniyor…"
         }
 
         val remaining = (queryDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
@@ -247,8 +260,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!result.hasAnyData) {
             text = "Cevap gelmedi. Biraz sonra tekrar dene."
         } else {
-            text = Parser.summary(result)
-            KalanStorage.saveStatus(this, result, text)
+            KalanStorage.saveStatus(this, result)
+            text = KalanStorage.getSummary(this).ifEmpty { Parser.summary(result) }
         }
 
         KalanStorage.setQuerying(this, false)
@@ -259,6 +272,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        if (receiver != null) {
+            KalanStorage.setQuerying(this, false)
+            WidgetUpdater.updateAllWidgets(this)
+        }
         cleanup()
         tts.shutdown()
         super.onDestroy()

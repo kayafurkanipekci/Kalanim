@@ -55,13 +55,13 @@ class ParserTest {
         assertTrue(collector.gotBalance)
         assertFalse(collector.gotMainPackage)
         assertTrue(collector.gotAnyPackage)
-        assertEquals(12_000L, collector.nextWaitMs())
+        assertEquals(20_000L, collector.nextWaitMs())
 
         assertFalse(collector.add("5555", smsSilSupur))
 
         assertTrue(collector.add("5555", smsMain))
         assertTrue(collector.gotMainPackage)
-        assertEquals(4_000L, collector.nextWaitMs())
+        assertEquals(5_000L, collector.nextWaitMs())
     }
 
     @Test
@@ -122,5 +122,38 @@ class ParserTest {
         val text = Parser.summary(collector.buildStatus(), now)
         assertFalse(text, text.contains("hediye"))
         assertFalse(text, text.contains("Ayrıca"))
+    }
+
+    @Test
+    fun latestUserSequenceOverwritesCorruptedStoredStatus() {
+        val corruptedStored = Status(
+            balanceTl = 76.0,
+            minutes = 579,
+            sms = 250,
+            mb = 20480,
+            expiry = LocalDateTime.of(2026, 12, 30, 10, 3),
+        )
+        val latestMain =
+            "BIMCELL Dost Kucuk paketinizden 28.01.2027 16:29 tarihine kadar kullanabileceginiz 242 adet yurt ici her yone SMS, 750 dakika  yurt ici her yone konusma, 3072 MB 72 KB  yurt ici internet kullanim hakkiniz bulunmaktadir. B001"
+
+        val collector = QueryCollector().apply {
+            add("5555", smsSilSupur)
+            add("5555", latestMain)
+            add("5555", smsBalance)
+        }
+        val merged = corruptedStored.merge(collector.buildStatus())
+
+        assertEquals(76.0, merged.balanceTl!!, 0.001)
+        assertEquals(750, merged.minutes)
+        assertEquals(242, merged.sms)
+        assertEquals(3072, merged.mb)
+        assertEquals(LocalDateTime.of(2027, 1, 28, 16, 29), merged.expiry)
+        assertEquals(1, merged.gifts.size)
+
+        val text = Parser.summary(merged, now)
+        assertTrue(text, text.contains("Hattında 76 lira bakiye var."))
+        assertTrue(text, text.contains("750 dakika konuşma, 242 SMS, 3 gigabayt internet"))
+        assertTrue(text, text.contains("30 gün kaldı."))
+        assertTrue(text, text.contains("Ayrıca yarın bitecek 10 gigabayt hediye internetin var."))
     }
 }

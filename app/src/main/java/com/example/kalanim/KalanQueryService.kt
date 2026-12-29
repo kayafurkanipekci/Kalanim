@@ -30,10 +30,10 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
 
     companion object {
         const val SHORT_CODE = "5555"
-        const val TIMEOUT_MS = 35_000L
-        const val PARTIAL_TIMEOUT_MS = 12_000L
-        const val SETTLE_TIMEOUT_MS = 4_000L
-        const val MAX_QUERY_MS = 40_000L
+        const val TIMEOUT_MS = 60_000L
+        const val PARTIAL_TIMEOUT_MS = 20_000L
+        const val SETTLE_TIMEOUT_MS = 5_000L
+        const val MAX_QUERY_MS = 120_000L
         const val CHANNEL_ID = "kalan_query_channel"
         const val NOTIF_ID = 1001
 
@@ -69,7 +69,7 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
 
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kalanim:query_wakelock")?.apply {
-            acquire(90_000L) // Safe wakelock for entire query + speech
+            acquire(180_000L) // Safe wakelock for entire query + speech
         }
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -92,11 +92,11 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
         WidgetUpdater.updateAllWidgets(this)
 
         collector = QueryCollector()
-        queryDeadlineMs = SystemClock.elapsedRealtime() + MAX_QUERY_MS
         isFinished = false
 
         registerSmsReceiver()
         sendSmsQueries()
+        queryDeadlineMs = SystemClock.elapsedRealtime() + MAX_QUERY_MS
         handler.postDelayed(timeoutRunnable, TIMEOUT_MS)
 
         return START_NOT_STICKY
@@ -156,8 +156,8 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
         if (!result.hasAnyData) {
             text = "Cevap gelmedi. Biraz sonra tekrar dene."
         } else {
-            text = Parser.summary(result)
-            KalanStorage.saveStatus(this, result, text)
+            KalanStorage.saveStatus(this, result)
+            text = KalanStorage.getSummary(this).ifEmpty { Parser.summary(result) }
         }
 
         KalanStorage.setQuerying(this, false)
@@ -318,6 +318,10 @@ class KalanQueryService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        if (!isFinished) {
+            KalanStorage.setQuerying(this, false)
+            WidgetUpdater.updateAllWidgets(this)
+        }
         cleanupReceiver()
         abandonAudioFocus()
         try {
